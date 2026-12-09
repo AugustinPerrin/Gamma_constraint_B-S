@@ -132,21 +132,82 @@ def plot_gamma_hat(payoff, K, Gammas, bar_x, N, xlim=None, payoff_label=None):
 #===================================================================
 
 
-def solve_gamma_pde(payoff, K, Gamma, T, r, sigma, bar_x, N, M,
-                    tol=1e-8, itmax=50):
 
-    #pour conditions aux bords on utilise le g hat calculé precedemment 
+def compute_mat_D1(s):
+    """Dérivée première centrée (grille uniforme). Lignes de bord laissées à 0."""
+    N, ds = len(s), s[1] - s[0]
+    D1 = np.zeros((N, N))
+    i = np.arange(1, N - 1)
+    D1[i, i - 1] = -1 / (2 * ds)
+    D1[i, i + 1] = 1 / (2 * ds)
+    return D1
+
+
+def compute_mat_D2(s):
+    """Dérivée seconde centrée (grille uniforme). Lignes de bord laissées à 0."""
+    N, ds = len(s), s[1] - s[0]
+    D2 = np.zeros((N, N))
+    i = np.arange(1, N - 1)
+    D2[i, i - 1] = 1 / ds**2
+    D2[i, i] = -2 / ds**2
+    D2[i, i + 1] = 1 / ds**2
+    return D2
+
+
+def compute_mat_gamma(s, D2=None):
+    """Opérateur s * v_ss (Gamma de la contrainte)."""
+    D2 = compute_mat_D2(s) if D2 is None else D2
+    return np.diag(s) @ D2
+
+
+def compute_mat_L(s, t, r, sigma, D1, D2):
+    """Opérateur spatial de Black-Scholes : L v = -1/2 sigma^2 s^2 v_ss - r s v_s + r v."""
+    N = len(s)
+    sig = sigma(t, s) if callable(sigma) else sigma * np.ones(N)
+    return -0.5 * np.diag(sig**2 * s**2) @ D2 - r * np.diag(s) @ D1 + r * np.eye(N)
+
+
+def compute_mat_A(L, dt):
+    """Matrice du schéma implicite : F1(v) = A v - v_old/dt, avec A = I/dt + L."""
+    return np.eye(L.shape[0]) / dt + L
+
+
+def apply_boundary_conditions(F, Jac, v, g_hat, t, T, r):
+    """Impose les CL dans le résidu F et le jacobien Jac (modifiés en place).
+    Gauche : Dirichlet v(t,0) = g_hat(0) e^{-r(T-t)} ; droite : v_ss = 0."""
+    N = len(v)
+    F[0] = v[0] - g_hat[0] * np.exp(-r * (T - t))
+    Jac[0] = 0.0; Jac[0, 0] = 1.0
+    F[-1] = v[-1] - 2 * v[-2] + v[-3]
+    Jac[-1] = 0.0; Jac[-1, -3:] = [1, -2, 1]
+    return F, Jac
+
+
+def newton_step_gamma(v_old, A, SD2, Gamma, dt, g_hat, t, T, r, tol=1e-8, itmax=50):
+    """Newton semi-lisse pour un pas de temps : min(F1, F2) = 0."""
+    v = v_old.copy()
+    for it in range(itmax):
+        F1 = A @ v - v_old / dt
+        F2 = Gamma - SD2 @ v
+        F = np.minimum(F1, F2)
+        Jac = np.where((F1 <= F2)[:, None], A, -SD2)
+        F, Jac = apply_boundary_conditions(F, Jac, v, g_hat, t, T, r)
+        if np.linalg.norm(F, np.inf) < tol:
+            return v, it
+        v = v - np.linalg.solve(Jac, F)
+    print(f"Attention : pas de convergence en {itmax} itérations (t={t:.4f})")
+    return v, itmax
+
+
+def solve_gamma_pde(payoff, K, Gamma, T, r, sigma, bar_x, N, M, tol=1e-8, itmax=50):
+    """Résout min{-v_t - 1/2 sigma^2 s^2 v_ss - r s v_s + r v, Gamma - s v_ss} = 0,
+    v(T,s) = g_hat(s). Retourne s, V (M+1, N), g_hat, masque contrainte active à t=0."""
     s, G, g_hat, _, _ = solve_gamma_hat(payoff, K, Gamma, bar_x, N, tol=tol)
-    ds, dt = s[1] - s[0], T / M
-    I = np.eye(N)
+    dt = T / M
 
-    # 2) Matrices de différences finies centrées (grille uniforme)
-    D1 = np.zeros((N, N)); D2 = np.zeros((N, N))
-    for i in range(1, N - 1):
-        D1[i, i - 1], D1[i, i + 1] = -1 / (2 * ds), 1 / (2 * ds)
-        D2[i, i - 1], D2[i, i], D2[i, i + 1] = 1 / ds**2, -2 / ds**2, 1 / ds**2
-    S = np.diag(s)
-    SD2 = S @ D2                         # opérateur s * v_ss (le "Gamma" de la contrainte)
+    # matrices indépendantes du temps
+    D1, D2 = compute_mat_D1(s), compute_mat_D2(s)
+    SD2 = compute_mat_gamma(s, D2)
 
     V = np.empty((M + 1, N))
     V[M] = g_hat
@@ -154,37 +215,14 @@ def solve_gamma_pde(payoff, K, Gamma, T, r, sigma, bar_x, N, M,
 
     for n in range(M - 1, -1, -1):
         t = n * dt
-        sig = sigma(t, s) if callable(sigma) else sigma * np.ones(N)
-        L = -0.5 * np.diag(sig**2 * s**2) @ D2 - r * S @ D1 + r * I
-        A = I / dt + L                   # F1(v) = A v - v_old/dt
+        L = compute_mat_L(s, t, r, sigma, D1, D2)   # dépend de t si sigma(t, s)
+        A = compute_mat_A(L, dt)
+        v_old, _ = newton_step_gamma(v_old, A, SD2, Gamma, dt, g_hat, t, T, r, tol, itmax)
+        V[n] = v_old
 
-        v = v_old.copy()
-        for it in range(itmax):
-            F1 = A @ v - v_old / dt
-            F2 = Gamma - SD2 @ v
-            F = np.minimum(F1, F2)
-            Jac = np.where((F1 <= F2)[:, None], A, -SD2)
-
-            # bord gauche : v(t,0) = g_hat(0) e^{-r(T-t)} (Dirichlet)
-            F[0] = v[0] - g_hat[0] * np.exp(-r * (T - t)); Jac[0] = I[0]
-            # bord droit : v_ss = 0
-            F[-1] = v[-1] - 2 * v[-2] + v[-3]
-            Jac[-1] = 0.0; Jac[-1, -3:] = [1, -2, 1]
-
-            if np.linalg.norm(F, np.inf) < tol:
-                break
-            v = v - np.linalg.solve(Jac, F)
-        else:
-            print(f"Attention : pas de convergence au pas n={n}")
-
-        V[n] = v
-        v_old = v
-
-    # zones où la contrainte Gamma est active à t=0
     gamma_active = (Gamma - SD2 @ V[0]) < 1e-6
     gamma_active[[0, -1]] = False
     return s, V, g_hat, gamma_active
-
 
 
 
