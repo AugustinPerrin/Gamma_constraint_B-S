@@ -1,5 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import scipy.stats
 
 # ===================================================================
 
@@ -139,9 +140,6 @@ def plot_gamma_hat(payoff, K, Gammas, bar_x, N, xlim=None, payoff_label=None):
     plt.show()
 
 
-import numpy as np
-
-
 def g_hat_put_analytique(s, K: float, Gamma: float):
     """Calcule la solution analytique g_hat(s) pour un put européen g(s) = max(K - s, 0)
     sous contrainte s * d^2v/ds^2 <= gamma
@@ -181,9 +179,7 @@ def comparison_g_hat_put(K, Gammas, bar_x, N, tol=1e-8, itmax=100):
     results = []
     colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     for i, Gamma in enumerate(Gammas):
-        s, _, u, _, _ = solve_gamma_hat(
-            g_put, K, Gamma, bar_x, N, tol=tol, itmax=itmax
-        )
+        s, _, u, _, _ = solve_gamma_hat(g_put, K, Gamma, bar_x, N, tol=tol, itmax=itmax)
 
         u_analytique = np.empty_like(u)
         u_analytique[0] = K  # limite analytique en s = 0
@@ -373,6 +369,89 @@ def plot_actif_ghat(s, obst, K=None):
     plt.xlabel("s")
     plt.legend(ncol=2)
     plt.show()
+
+
+# ===================================================================
+
+
+# QUESTION 3 : Comparaison option européenne sans contrainte
+
+
+# ===================================================================
+
+
+def mat_A_prime(sigma, r, x):
+
+    N = x.size
+    h = x[1]  # -x[0]
+
+    A1 = (
+        -1
+        / (2.0 * h * h)
+        * np.diag(np.power(sigma * x, 2)).dot(
+            np.eye(N, k=-1) - 2.0 * np.eye(N) + np.eye(N, k=1)
+        )
+    )
+    A2 = -1 / h * np.diag(r * x).dot(-np.eye(N) + np.eye(N, k=1))
+    A3 = r * np.eye(N)
+
+    return A1 + A2 + A3
+
+
+def solve_euler_implicite(g, K, T, r, sigma, bar_x, N, J):
+
+    k = T / J
+    A_prime = mat_A_prime(sigma, r, bar_x)
+    B = np.eye(N) + k * A_prime
+
+    s = np.linspace(0, bar_x, N)
+    U0 = g(s, K)
+    Uij = []
+    Uj = U0
+    for j in range(J):
+        erreur = []
+        t = j * K
+        Uj = np.linalg.solve(B, Uj)
+        Uij.append(Uj)
+
+    return Uij
+
+
+def bs_call(s, K_tilde: float, tau: float, r: float, sigma: float):
+    if tau <= 0:
+        return np.maximum(s - K_tilde, 0.0)
+    d1 = (np.log(s / K_tilde) + (r + 0.5 * sigma**2) * tau) / (sigma * np.sqrt(tau))
+    d2 = d1 - sigma * np.sqrt(tau)
+    return s * scipy.stats.norm.cdf(d1) - K_tilde * np.exp(
+        -r * tau
+    ) * scipy.stats.norm.cdf(d2)
+
+
+def bs_put(s, K: float, tau: float, r: float, sigma: float):
+    s_arr = np.asarray(s, dtype=np.float64)
+
+    if tau <= 0.0:
+        res = np.maximum(K - s_arr, 0.0)
+    else:
+        sqrt_tau = np.sqrt(tau)
+        d1 = (np.log(s_arr / K) + (r + 0.5 * sigma**2) * tau) / (sigma * sqrt_tau)
+        d2 = d1 - sigma * sqrt_tau
+        res = K * np.exp(-r * tau) * scipy.stats.norm.cdf(
+            -d2
+        ) - s_arr * scipy.stats.norm.cdf(-d1)
+
+    if np.ndim(s) == 0:
+        return float(res)
+    return res
+
+
+def bs_g2_analytique(s, K: float, tau: float, r: float, sigma: float):
+    """Prix Black-Scholes sans contrainte pour g_2(s) = max(K - 2*|s - K|, 0)."""
+    return (
+        2.0 * bs_call(s, 0.5 * K, tau, r, sigma)
+        - 4.0 * bs_call(s, K, tau, r, sigma)
+        + 2.0 * bs_call(s, 1.5 * K, tau, r, sigma)
+    )
 
 
 # ===================================================================
