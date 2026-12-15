@@ -1,0 +1,308 @@
+\documentclass[10pt,aspectratio=169]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\definecolor{bleufonce}{RGB}{24,55,92}
+\definecolor{bleuclair}{RGB}{225,237,248}
+\setbeamercolor{structure}{fg=bleufonce}
+\setbeamercolor{frametitle}{fg=white,bg=bleufonce}
+\setbeamercolor{block title}{fg=white,bg=bleufonce}
+\setbeamercolor{block body}{bg=bleuclair!45}
+\graphicspath{{beamer_gamma_assets/}}
+\newcommand{\ghat}{\widehat g}
+\newcommand{\Le}{\mathrm{Le}}
+
+\title[Option avec contrainte Gamma]{Évaluation numérique d'une option\\avec contrainte Gamma}
+\subtitle{Black--Scholes et extension de Leland}
+\author{Arnaud Pelissier & Augustin Perrin & Colin Gibet}
+\institute{Méthodes numériques pour les EDP en finance}
+\date{Décembre 2026}
+
+\begin{document}
+\begin{frame}\titlepage\end{frame}
+\begin{frame}{Plan}
+\tableofcontents
+\end{frame}
+
+\section{Problématique}
+\begin{frame}{Contexte et objectif}
+\begin{itemize}
+  \item La couverture delta d'une option nécessite des rééquilibrages du portefeuille.
+  \item La contrainte Gamma limite la courbure du prix de l'option :
+  \[
+       s\,v_{ss}(t,s)\leq \Gamma.
+  \]
+  \item On construit d'abord la plus petite majorante \(\Gamma\)-concave du payoff,
+  puis on résout l'EDP avec contrainte.
+  \item Enfin, on ajoute les coûts de transaction via le nombre de Leland \(\Le\).
+\end{itemize}
+\begin{block}{Paramètres de référence pour les expériences Leland}
+\(K=100,\ T=1,\ r=0{,}1,\ \sigma=0{,}1,\ \Gamma=2,\ \Le=0{,}3\),
+\(N=200,\ J=1500,\ \bar x=1000\).
+\end{block}
+\end{frame}
+
+\section{Construction du payoff admissible}
+\begin{frame}{Majorante \(\Gamma\)-concave}
+La fonction terminale est la plus petite majorante \(\Gamma\)-concave \(\ghat\) :
+\[
+\min\left\{\ghat(s)-g(s),\ \Gamma-s\ghat''(s)\right\}=0.
+\]
+\begin{itemize}
+  \item \(\ghat\geq g\) : la fonction admissible domine le payoff.
+  \item \(s\ghat''\leq\Gamma\) : la borne de courbure est respectée.
+  \item La zone où \(\ghat>g\) correspond à une modification du payoff
+        nécessaire pour respecter la contrainte.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Résultat : majorante du put}
+\begin{columns}[T,onlytextwidth]
+\column{0.65\textwidth}
+\includegraphics[width=\linewidth]{plots/payoff_put_constrained.png}
+\column{0.33\textwidth}
+\small
+Payoff :
+\[
+g(s)=(K-s)^+,\quad K=100.
+\]
+Les courbes montrent l'effet de plusieurs valeurs de \(\Gamma\)
+(\(0{,}3,\ 0{,}5,\ 0{,}7,\ 2\)).
+Lorsque \(\Gamma\) augmente, la contrainte est moins restrictive :
+la majorante se rapproche du payoff.
+\end{columns}
+\end{frame}
+
+\begin{frame}{Résultat : payoff en tente}
+\begin{columns}[T,onlytextwidth]
+\column{0.65\textwidth}
+\includegraphics[width=\linewidth]{plots/payoff_tent_constrained.png}
+\column{0.33\textwidth}
+\small
+Deuxième payoff :
+\[
+g_2(s)=\bigl(K-2|s-K|\bigr)^+.
+\]
+La contrainte modifie les deux côtés du sommet. La zone de contact
+avec le payoff varie avec \(\Gamma\).
+\end{columns}
+\end{frame}
+
+\section{Modèle de Black--Scholes contraint}
+\begin{frame}{EDP avec contrainte Gamma}
+Le prix \(v\) satisfait
+\[
+\boxed{
+\min\left\{
+-v_t-\frac12\sigma^2s^2v_{ss}-rsv_s+rv,\;
+\Gamma-sv_{ss}
+\right\}=0,
+}
+\qquad v(T,s)=\ghat(s).
+\]
+\begin{itemize}
+  \item Première branche : opérateur de Black--Scholes.
+  \item Deuxième branche : contrainte Gamma.
+  \item La discrétisation implicite conduit à une inéquation variationnelle
+        résolue par une méthode de type Howard.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Comparaison Black--Scholes / contrainte Gamma}
+\includegraphics[height=0.68\textheight,keepaspectratio]{plots/eruopean_put_vs_constrained_put.png}
+\scriptsize
+Paramètres de cette expérience distincte : \(K=100,\ T=1,\ r=0{,}05,\ \sigma=0{,}3\),
+\(\Gamma=0{,}5,\ N=400,\ M=200\). Les courbes représentent plusieurs instants.
+\end{frame}
+
+\begin{frame}{Erreur de couverture : comparaison}
+\includegraphics[height=0.66\textheight,keepaspectratio]{plots/hedging_results.png}
+\small
+Quatre trajectoires simulées sous Black--Scholes (graine aléatoire fixée).
+Le notebook compare le P\&L de la couverture delta classique et celui
+de la couverture avec contrainte Gamma.
+\end{frame}
+
+\section{Extension de Leland}
+\begin{frame}{Modèle de Leland avec contrainte Gamma}
+Le terme de diffusion est corrigé par le nombre de Leland :
+\[
+\min\left\{
+-v_t-\frac12\sigma^2s^2
+\left(1+\Le\frac{v_{ss}}{|v_{ss}|}\right)v_{ss}
+-rsv_s+rv,\;
+\Gamma-sv_{ss}
+\right\}=0.
+\]
+En séparant les signes de \(v_{ss}\) :
+\[
+\begin{aligned}
+A_+(v)&=-v_t-\tfrac12\sigma^2s^2(1+\Le)v_{ss}-rsv_s+rv,\\
+A_-(v)&=-v_t-\tfrac12\sigma^2s^2(1-\Le)v_{ss}-rsv_s+rv.
+\end{aligned}
+\]
+D'où la formulation à trois branches :
+\[
+\boxed{\min\{A_+(v),A_-(v),\Gamma-sv_{ss}\}=0.}
+\]
+\end{frame}
+\begin{frame}{Méthode numérique : Howard}
+
+À chaque itération, on considère les trois branches de l'inéquation
+variationnelle discrétisée :
+
+\[
+\begin{aligned}
+R_+ &= A_+^{(h)}v^{n+1}-b^n,\\
+R_- &= A_-^{(h)}v^{n+1}-b^n,\\
+R_\Gamma &= \Gamma-D_hv^{n+1}.
+\end{aligned}
+\]
+
+\begin{enumerate}
+    \item Sélection de la branche active à chaque nœud de la grille.
+    \item Résolution du système linéaire associé à cette politique.
+    \item Mise à jour de la politique active jusqu'à stabilisation.
+\end{enumerate}
+
+La matrice \(C(t,s)\) mémorise la branche active :
+\[
+C=
+\begin{cases}
+0 & \text{branche } \sigma_+,\\
+1 & \text{branche } \sigma_-,\\
+2 & \text{contrainte Gamma}.
+\end{cases}
+\]
+
+\end{frame}
+
+\begin{frame}{Leland : put classique, \(\Le=0{,}3\)}
+\begin{columns}[T,onlytextwidth]
+\column{0.65\textwidth}
+\includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{plots/Leland_classic_put.png}
+\column{0.33\textwidth}
+\small
+Au strike \(s=K=100\) :
+\[
+\begin{aligned}
+v(0,K)&=3{,}675858,\\
+\ghat(K)&=6{,}226932.
+\end{aligned}
+\]
+
+Le prix calculé à \(t=0\) est affiché avec le payoff et sa majorante terminale.
+\end{columns}
+\end{frame}
+
+\begin{frame}{Leland : régions actives pour le put}
+\centering
+\includegraphics[width=0.78\linewidth,height=0.55\textheight,
+keepaspectratio]{plots/Leland_active_regions_put.png}
+
+\vspace{0.15cm}
+\small
+Dans le tableau de classification, seules les branches \(0\) et \(1\)
+apparaissent : \(294\,796\) nœuds pour la branche \(0\),
+\(5\,404\) pour la branche \(1\), et aucun NaN.
+
+La contrainte Gamma n'est donc pas identifiée comme branche active
+dans cette simulation du put.
+\end{frame}
+
+\begin{frame}{Leland : payoff en tente, \(\Le=0{,}3\)}
+\begin{columns}[T,onlytextwidth]
+\column{0.65\textwidth}
+\includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{plots/Leland_tent.png}
+\column{0.33\textwidth}
+\small
+Au strike \(s=K=100\) :
+\[
+\begin{aligned}
+v(0,K)&=72{,}747166,\\
+\ghat(K)&=98{,}190955.
+\end{aligned}
+\]
+
+Le profil du prix est fortement influencé par la forme du payoff en tente.
+\end{columns}
+\end{frame}
+
+\begin{frame}{Leland : régions actives pour le payoff en tente}
+\includegraphics[width=0.78\linewidth,height=0.58\textheight,keepaspectratio]{plots/Leland_active_regions_tent.png}
+\small
+La carte fait apparaître principalement la branche \(\sigma_+\), avec des zones
+plus localisées associées à \(\sigma_-\) et à la contrainte Gamma.
+Le strike \(K=100\) est indiqué en pointillés.
+\end{frame}
+
+\begin{frame}{Influence du nombre de Leland}
+
+\begin{columns}[c,onlytextwidth]
+    \column{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth,height=0.48\textheight,
+    keepaspectratio]{plots/Leland_influence_put.png}
+
+    \small Put
+
+    \column{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth,height=0.48\textheight,
+    keepaspectratio]{plots/Leland_influence_tent.png}
+
+    \small Payoff tente
+\end{columns}
+
+\vspace{0.15cm}
+\small
+Valeurs testées : \(\Le\in\{0,\ 0{,}1,\ 0{,}3,\ 0{,}5,\ 0{,}8\}\).
+
+Les courbes de prix sont très proches à l'échelle choisie :
+l'effet de \(\Le\) est faible visuellement pour ce jeu de paramètres.
+
+\end{frame}
+
+\begin{frame}{Limite numérique à signaler}
+\begin{alertblock}{Convergence de Howard}
+Le notebook affiche un avertissement « Howard : pas de convergence » pour
+les deux simulations Leland (\(g\) put et payoff en tente).
+\end{alertblock}
+\begin{itemize}
+  \item Les valeurs numériques et cartes de régions doivent donc être considérées
+        comme des résultats provisoires.
+  \item Avant de conclure sur l'effet de \(\Le\), il faut augmenter ou contrôler
+        le nombre maximal d'itérations, suivre le résidu et vérifier la stabilité
+        des régions actives.
+  \item La courbe de sensibilité est à interpréter avec cette réserve.
+\end{itemize}
+\end{frame}
+
+\section{Conclusion}
+\begin{frame}{Conclusion}
+\begin{itemize}
+  \item La majorante \(\Gamma\)-concave fournit une condition terminale compatible
+        avec la contrainte de courbure.
+  \item Le modèle Black--Scholes contraint est traité par différences finies
+        et méthode de Howard.
+  \item L'extension de Leland conduit à trois branches actives et à une
+        classification des régions de la grille.
+  \item Les premières simulations montrent des profils de prix et des régions
+        actives, mais la non-convergence signalée par Howard doit être résolue
+        avant de considérer les résultats comme définitifs.
+\end{itemize}
+\begin{block}{Perspectives}
+Améliorer la convergence de Howard, exploiter la structure tridiagonale
+des matrices, puis refaire l'étude de sensibilité en \(\Le\).
+\end{block}
+\end{frame}
+\end{document}
