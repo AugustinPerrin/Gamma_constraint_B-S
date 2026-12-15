@@ -1,6 +1,11 @@
 import numpy as np 
 import matplotlib.pyplot as plt
 from scipy.stats import norm
+from scipy.linalg import solve_banded
+from matplotlib.lines import Line2D #pour plot le strike sur le plan des regions contraintes
+
+import warnings
+
 
 
 #===================================================================
@@ -62,7 +67,9 @@ def gradF_q1(u, s, G, Gamma):
 #===================================================================
 
 
-def solve_gamma_hat(payoff, K, Gamma, bar_x, N, tol=1e-8, itmax=100):
+def solve_gamma_hat(payoff, K, Gamma, bar_x, N, tol=1e-8, itmax=None):
+    if itmax is None : 
+        itmax = 2*N
     """Plus petite fonction Gamma-concave majorant le payoff.
     Retourne la grille s, le payoff G, la solution u et le nb d'itérations."""
     s = np.linspace(0, bar_x, N)
@@ -299,9 +306,9 @@ def mat_A_leland(sigma, r, x, Le, theta):
 # LELAND : SOLVER (Howard sur les 3 branches)
 #===================================================================
 
-def step_howard(v_next, v0, A_plus, A_minus, D, Gamma, left, right, itmax=100):
-    """Un pas de temps : résout min(A_plus v - v_next, A_minus v - v_next, Gamma - D v) = 0.
-    A_plus, A_minus sont déjà I + k*A_theta. Retourne v et le vecteur des branches actives c."""
+"""def step_howard(v_next, v0, A_plus, A_minus, D, Gamma, left, right, itmax=100):
+    #Un pas de temps : résout min(A_plus v - v_next, A_minus v - v_next, Gamma - D v) = 0.
+    #A_plus, A_minus sont déjà I + k*A_theta. Retourne v et le vecteur des branches actives c.
     N = v_next.size
     I = np.eye(N)
     v = v0.copy()
@@ -320,7 +327,103 @@ def step_howard(v_next, v0, A_plus, A_minus, D, Gamma, left, right, itmax=100):
         Jac[0], Jac[-1] = I[0], I[-1]           # conditions aux bords
         rhs[0], rhs[-1] = left, right
         v = np.linalg.solve(Jac, rhs)
-    return v, c
+    return v, c"""
+
+
+
+def step_howard(v_next, v0, A_plus, A_minus, D, Gamma,
+                left, right, itmax=None):
+    
+    N = v_next.size
+    v = v0.copy()
+    c = None
+    if itmax is None: 
+        itmax = 3*N
+
+    # Extraction des trois diagonales de chaque matrice
+    matrices = [A_plus, A_minus, -D]
+
+    diagonals = []
+    for M in matrices:
+        diagonals.append((
+            np.diag(M, -1),  # sous-diagonale
+            np.diag(M),      # diagonale principale
+            np.diag(M, 1)    # sur-diagonale
+        ))
+
+    for it in range(itmax):
+
+        R_plus = A_plus @ v - v_next
+        R_minus = A_minus @ v - v_next
+        R_gamma = Gamma - D @ v
+
+        c_new = np.argmin(
+            np.column_stack([R_plus, R_minus, R_gamma]),
+            axis=1
+        )
+
+        if c is not None and np.array_equal(c_new, c):
+            return v, c, it
+
+        c = c_new
+
+        # Construction directe de la matrice tridiagonale
+        lower = np.zeros(N - 1)
+        diag = np.zeros(N)
+        upper = np.zeros(N - 1)
+
+        for j in range(3):
+            mask = (c == j)
+            low_j, diag_j, up_j = diagonals[j]
+
+            diag[mask] = diag_j[mask]
+
+            # Les sous/sur-diagonales sont indexées par ligne
+            if j == 0:
+                pass
+
+        # Sélection des coefficients ligne par ligne
+        diag = np.choose(c, [
+            diagonals[0][1],
+            diagonals[1][1],
+            diagonals[2][1]
+        ])
+
+        upper = np.choose(c[:-1], [
+            diagonals[0][2],
+            diagonals[1][2],
+            diagonals[2][2]
+        ])
+
+        lower = np.choose(c[1:], [
+            diagonals[0][0],
+            diagonals[1][0],
+            diagonals[2][0]
+        ])
+
+        # Conditions aux bords : lignes identité
+        diag[0] = 1.
+        diag[-1] = 1.
+        upper[0] = 0.
+        lower[-1] = 0.
+
+        rhs = np.where(c == 2, -Gamma, v_next).copy()
+        rhs[0] = left
+        rhs[-1] = right
+
+        # Format demandé par solve_banded
+        ab = np.zeros((3, N))
+        ab[0, 1:] = upper
+        ab[1, :] = diag
+        ab[2, :-1] = lower
+
+        v = solve_banded((1, 1), ab, rhs)
+
+    warnings.warn("Howard : pas de convergence"); return v, c, itmax
+
+
+
+
 
 
 def solve_leland(payoff, K, Gamma, Le, sigma, r, T, bar_x, N, J):
@@ -335,30 +438,63 @@ def solve_leland(payoff, K, Gamma, Le, sigma, r, T, bar_x, N, J):
 
     v = g_hat.copy()
     C = np.zeros((J + 1, N), dtype=int)
+
+    n_iter = np.zeros(J + 1, dtype=int)     #pour stocker les convergences
     for m in range(1, J + 1):                    # on remonte de T vers 0 : t = T - m*k
         disc = np.exp(-r * m * k)                # bords : valeurs terminales actualisées
-        v, c = step_howard(v, v, A_plus, A_minus, D, Gamma, g_hat[0]*disc, g_hat[-1]*disc)
+        v, c, n_iter[m] = step_howard(v, v, A_plus, A_minus, D, Gamma, g_hat[0]*disc, g_hat[-1]*disc)
         c[0], c[-1] = c[1], c[-2]                # noeuds de bord : pas de branche réelle
         C[m] = c
     C[0] = C[1]
-    return s, g_hat, v, C
+    return s, g_hat, v, C, n_iter
 
 #===================================================================
 # LELAND : PLOT
 #===================================================================
+def plot_regions(C, s, T, K=None):
+    """Affiche les régions actives et éventuellement le strike K."""
 
-def plot_regions(C, s, T):
-    """C[m, i] de solve_leland ; la ligne m correspond à t = T - m*k."""
     J = C.shape[0] - 1
     t = np.linspace(0, T, J + 1)
+
     cmap = ListedColormap(["tab:blue", "tab:green", "tab:red"])
+
     plt.figure(figsize=(9, 5))
-    plt.pcolormesh(s, t, C[::-1], cmap=cmap, vmin=-0.5, vmax=2.5, shading="auto")
-    plt.xlabel("s"); plt.ylabel("t")
-    plt.legend(handles=[Patch(color="tab:blue",  label=r"$\sigma_+$"),
-                        Patch(color="tab:green", label=r"$\sigma_-$"),
-                        Patch(color="tab:red",   label=r"contrainte $\Gamma$")],
-               loc="upper right")
+    plt.pcolormesh(
+        s, t, C[::-1],
+        cmap=cmap,
+        vmin=-0.5,
+        vmax=2.5,
+        shading="auto"
+    )
+
+    # Affichage du strike uniquement si K est renseigné
+    if K is not None:
+        plt.axvline(
+            x=K,
+            color="black",
+            linestyle="--",
+            linewidth=1.5,
+            label=f"Strike K = {K}"
+        )
+
+    plt.xlabel("s")
+    plt.ylabel("t")
+
+    handles = [
+        Patch(color="tab:blue", label=r"$\sigma_+$"),
+        Patch(color="tab:green", label=r"$\sigma_-$"),
+        Patch(color="tab:red", label=r"Contrainte $\Gamma$")
+    ]
+
+    if K is not None:
+        handles.append(
+            Line2D([0], [0], color="black", linestyle="--",
+                   linewidth=1.5, label=f"Strike K = {K}")
+        )
+
+    plt.legend(handles=handles, loc="upper right")
+    plt.title("Régions actives - Modèle de Leland")
     plt.show()
 
 
