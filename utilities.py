@@ -11,13 +11,13 @@ import matplotlib.pyplot as plt
 #===================================================================
 
 # fonction du payoff pour le put 
-def g_put(x, K):
+def payoff_put(x, K):
     #fonctions verctorielles
     a = K - x
     return a.clip(0)
 
 # fonction du payoff cas 2 : 
-def g_2(x, K) : 
+def payoff_tent(x, K) : 
     a = K - 2*np.abs(x - K)
     return a.clip(0)
 
@@ -96,10 +96,36 @@ def solve_gamma_hat(payoff, K, Gamma, bar_x, N, tol=1e-8, itmax=100):
 #===================================================================
 
 
-# TO PLOT
+# Plotting
 
 
 #===================================================================
+
+def plot_gamma_concave_payoff(payoff_func, K, gamma_list, bar_x, N, xlim=None, payoff_label=None, title=None, filename=None):
+    """ Trace le payoff et ĝ pour chaque valeur de gamma de gamma_list. """
+
+    plt.figure(figsize=(9, 5))
+
+    for gamma in gamma_list:
+        x_discr, payoff, sol, _, _ = solve_gamma_hat(payoff_func, K, gamma, bar_x, N, tol=1e-8, itmax=(N+3))
+        plt.plot(x_discr, sol, label=rf"$\hat g$, $\Gamma$ = {gamma}")
+
+    plt.plot(x_discr, payoff, "--", label=payoff_label or "payoff $g$", color="black")
+
+    plt.axvline(K, color="gray", lw=0.5, label=f"K={K}")
+    if xlim is not None:
+        plt.xlim(xlim)
+
+    if title is not None:
+        plt.title(title)
+    plt.xlabel("s")
+    plt.ylabel("valeur")
+    plt.legend()
+    plt.grid(alpha=0.3)
+    if filename is not None:
+        plt.savefig(filename)
+    plt.show()
+
 
 def plot_gamma_hat(payoff, K, Gammas, bar_x, N, xlim=None, payoff_label=None):
     """Trace le payoff et ĝ pour chaque valeur de Gamma de la liste Gammas."""
@@ -226,15 +252,21 @@ def solve_gamma_pde(payoff, K, Gamma, T, r, sigma, bar_x, N, M, tol=1e-8, itmax=
 
 
 
-def plot_actif_ghat(s, obst, K=None):
-    plt.figure(figsize=(9, 1.5))
-    plt.fill_between(s, 0, 1, where=obst,  color="tab:blue",   alpha=0.5, label=r"$\hat g = g$")
-    plt.fill_between(s, 0, 1, where=~obst, color="tab:orange", alpha=0.5, label=r"$s\hat g'' = \Gamma$")
+def plot_actif_ghat(s, obst, K=None, ax=None, offset=0.0, height=0.6, show_legend=True):
+    """Bande des contraintes actives.
+    offset/height permettent d'empiler plusieurs Gamma dans la meme figure."""
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(9, 1.5))
+        fig.tight_layout()
+    ax.fill_between(s, offset, offset + height, where=obst,  color="tab:blue",
+                    alpha=0.6, label=r"$\hat g = g$")
+    ax.fill_between(s, offset, offset + height, where=~obst, color="tab:orange",
+                    alpha=0.6, label=r"$s\,\hat g'' = \Gamma$")
     if K is not None:
-        plt.axvline(K, color="k", lw=0.5)
-    plt.yticks([]); plt.xlabel("s"); plt.legend(ncol=2); plt.show()
-
-
+        ax.axvline(K, color="k", lw=0.5, label=r"$s = K$")
+    ax.set_yticks([]); ax.set_xlabel("s")
+    if show_legend:
+        ax.legend(ncol=3, loc="upper right", fontsize=12)
 
 #===================================================================
 
