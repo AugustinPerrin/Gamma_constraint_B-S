@@ -1,5 +1,6 @@
 import numpy as np 
 import matplotlib.pyplot as plt
+from scipy.stats import norm
 
 
 #===================================================================
@@ -359,3 +360,70 @@ def plot_regions(C, s, T):
                         Patch(color="tab:red",   label=r"contrainte $\Gamma$")],
                loc="upper right")
     plt.show()
+
+
+#===================================================================
+# Q3 : comparaison entre Put classique et Put avec contrainte gamma
+#===================================================================
+
+def bs_put(S, tau, K, r, sigma):
+    """
+        Prix du put europeen Black-Scholes, forme fermee, vectorise.
+        tau = maturite restante T - t. Gerre S = 0 et tau = 0.
+    """
+
+    S, tau = np.broadcast_arrays(np.asarray(S, float), np.asarray(tau, float))
+    sq = sigma * np.sqrt(np.maximum(tau, 0.0))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * tau) / sq
+        d2 = d1 - sq
+    ok = (tau > 0) & (S > 0)
+    prix = np.where(ok,
+        K * np.exp(-r * tau) * norm.cdf(-d2) - S * norm.cdf(-d1),
+        np.where(tau > 0,
+        K * np.exp(-r * tau), # S = 0
+        np.maximum(K - S, 0.0))) # tau = 0 : payoff
+    return prix
+
+def bs_put_delta(S, tau, K, r, sigma):
+    """Delta du put europeen, forme fermee, vectorise."""
+    S, tau = np.broadcast_arrays(np.asarray(S, float), np.asarray(tau, float))
+    sq = sigma * np.sqrt(np.maximum(tau, 0.0))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * tau) / sq
+    ok = (tau > 0) & (S > 0)
+    delta = np.where(ok, norm.cdf(d1) - 1.0,
+        np.where(S < K, -1.0, 0.0)) # conventions tau = 0
+    return delta
+
+def hedge_pnl(price, delta, ts, S_path, payoff, K, r, terminal=None, initial=None):
+    """
+        P&L actualise du vendeur delta-couvert a chaque date ts.
+
+        price(t, S), delta(t, S) : donctions (formule fermee BS ou interpolation
+        du PDE contraint). La richesse W est initiee avec la prime du modele
+        (ou avec `initial` si fourni). Par defaut, l'obligation finale est le
+        payoff g ; passer `terminal=S -> valeur` pour comparer a autre chose.
+    """
+    M = len(ts) - 1
+    dt = ts[1] - ts[0]
+    disc = np.exp(-r * ts)
+    W = float(price(0.0, S_path[0])) if initial is None else float(initial)
+    pnl = np.empty(M + 1)
+    pnl[0] = 0.0
+    for m in range(M):
+        d = float(delta(ts[m], S_path[m]))
+        cash = W - d * S_path[m]
+        W = cash * np.exp(r * dt) + d * S_path[m + 1]
+        pnl[m + 1] = (W - float(price(ts[m + 1], S_path[m + 1]))) * disc[m + 1]
+    pay_T = payoff(S_path[M], K) if terminal is None else float(terminal(S_path[M]))
+    pnl[M] = (W - pay_T) * disc[M]
+    return pnl
+
+def grid_delta(v, s):
+    """Delta sur la grille : derivee centree, recopie aux bords.
+    v = tranche V[m] des prix a une date donnee, s = grille spatiale."""
+    d = np.empty_like(v)
+    d[1:-1] = (v[2:] - v[:-2]) / (s[2:] - s[:-2])
+    d[0], d[-1] = d[1], d[-2]
+    return d
