@@ -451,7 +451,7 @@ def solve_leland(payoff, K, Gamma, Le, sigma, r, T, bar_x, N, J):
 #===================================================================
 # LELAND : PLOT
 #===================================================================
-def plot_regions(C, s, T, K=None):
+def plot_regions(C, s, T, K=None, path = None):
     """Affiche les régions actives et éventuellement le strike K."""
 
     J = C.shape[0] - 1
@@ -495,7 +495,10 @@ def plot_regions(C, s, T, K=None):
 
     plt.legend(handles=handles, loc="upper right")
     plt.title("Régions actives - Modèle de Leland")
+    if path is not None : 
+        plt.savefig(path)
     plt.show()
+
 
 
 #===================================================================
